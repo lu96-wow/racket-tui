@@ -61,6 +61,40 @@
     (check-equal? (lines #"\e[2Jab\r\ncd" #:rows 4 #:cols 10)
                   '("ab        " "cd        " "          " "          ")))
 
+  (test-case "滚动区域 DECSTBM + SU/SD/IL/DL"
+    (define fill
+      #"\e[2J\e[1;1HA\e[2;1HB\e[3;1HC\e[4;1HD\e[5;1HE\e[6;1HF")
+    ;; DECSTBM 会归位光标；SU 2 只滚 row 2..5
+    (define p-scroll-up
+      (run/bytes (bytes-append fill #"\e[2;5r\e[2S") #:rows 6 #:cols 6))
+    (check-equal? (call-with-values (λ () (grid-cursor (ansi-parser-grid p-scroll-up))) list)
+                  '(0 0) "DECSTBM 归位")
+    (check-equal? (grid->lines (ansi-parser-grid p-scroll-up) #:trim-right? #f)
+                  '("A     " "D     " "E     " "      " "      " "F     "))
+    ;; SD 1：区域内整体下移，底部一行被丢弃
+    (define p-scroll-down
+      (run/bytes (bytes-append fill #"\e[2;5r\e[1T") #:rows 6 #:cols 6))
+    (check-equal? (grid->lines (ansi-parser-grid p-scroll-down) #:trim-right? #f)
+                  '("A     " "      " "B     " "C     " "D     " "F     "))
+    ;; IL 在光标行插入，DL 删除；光标本身不动
+    (define p-il-dl
+      (run/bytes (bytes-append fill #"\e[2;5r\e[3;1H\e[1L\e[2M")
+                 #:rows 6 #:cols 6))
+    (check-equal? (grid->lines (ansi-parser-grid p-il-dl) #:trim-right? #f)
+                  '("A     " "B     " "D     " "      " "      " "F     "))
+    (check-equal? (call-with-values (λ () (grid-cursor (ansi-parser-grid p-il-dl))) list)
+                  '(2 0) "IL/DL 不移动光标")
+    ;; n 超过区域高度时夹到整个区域，不越界
+    (define p-clamp
+      (run/bytes (bytes-append fill #"\e[2;5r\e[99S") #:rows 6 #:cols 6))
+    (check-equal? (grid->lines (ansi-parser-grid p-clamp) #:trim-right? #f)
+                  '("A     " "      " "      " "      " "      " "F     "))
+    ;; CSI r 恢复全屏区域
+    (define p-reset
+      (run/bytes (bytes-append fill #"\e[2;5r\e[r\e[2S") #:rows 6 #:cols 6))
+    (check-equal? (grid->lines (ansi-parser-grid p-reset) #:trim-right? #f)
+                  '("C     " "D     " "E     " "F     " "      " "      ")))
+
   (test-case "宽字符占用两列，右半格为 #f"
     (define g (ansi-parser-grid (run/bytes (u "\e[2J\e[1;1H你好") #:rows 3 #:cols 12)))
     (check-equal? (cell-text (grid-ref g 0 0)) "你")

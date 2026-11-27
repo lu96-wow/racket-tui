@@ -23,17 +23,12 @@
   (case (op-kind o)
     [(text) (apply-content! g (car args))]
     [(at)
-     (define r (ansi->0 (list-ref args 0)))
-     (define c (ansi->0 (list-ref args 1)))
-     (let ([sr (grid-cursor-row g)] [sc (grid-cursor-col g)]
-           [sf (grid-fg g)] [sb (grid-bg g)] [sa (grid-attrs g)])
-       (grid-move! g r c)
-       (apply-content! g (list-ref args 2))
-       (set-grid-cursor-row! g sr)
-       (set-grid-cursor-col! g sc)
-       (set-grid-fg! g sf)
-       (set-grid-bg! g sb)
-       (set-grid-attrs! g sa))]
+     ;; 与 base 的 DECSC + move + content + DECRC 完全同构：
+     ;; 既恢复当前光标/样式，也更新 grid 的 saved 槽，后续 DECRC 行为一致。
+     (grid-save! g)
+     (grid-move! g (ansi->0 (list-ref args 0)) (ansi->0 (list-ref args 1)))
+     (apply-content! g (list-ref args 2))
+     (grid-restore! g)]
     [(at!)
      (grid-move! g (ansi->0 (list-ref args 0)) (ansi->0 (list-ref args 1)))
      (apply-content! g (list-ref args 2))]
@@ -45,6 +40,16 @@
     [(restore) (grid-restore! g)]
     [(erase-screen) (grid-erase-display! g (car args))]
     [(erase-line) (grid-erase-line! g (car args))]
+    [(scroll-region)
+     (grid-set-scroll-region! g (ansi->0 (car args)) (ansi->0 (cadr args)))
+     (grid-move! g 0 0)]                 ; DECSTBM 归位
+    [(scroll-region-reset)
+     (grid-reset-scroll-region! g)
+     (grid-move! g 0 0)]
+    [(scroll-up)   (grid-scroll-up! g (car args))]
+    [(scroll-down) (grid-scroll-down! g (car args))]
+    [(line-insert) (grid-insert-lines! g (car args))]
+    [(line-delete) (grid-delete-lines! g (car args))]
     [(cursor-hide) (set-grid-cursor-visible?! g #f)]
     [(cursor-show) (set-grid-cursor-visible?! g #t)]
     [(alt-enable) (screen-alt-enable!)]
@@ -142,6 +147,13 @@
 (define (line-clear) (emit format-line-clear))
 (define (line-clear-right) (emit format-line-clear-right))
 (define (line-clear-left) (emit format-line-clear-left))
+;; 滚动区域 / 滚动 / 插入删除行
+(define (scroll-region top bottom) (emit (format-scroll-region top bottom)))
+(define (scroll-region-reset) (emit format-scroll-region-reset))
+(define (scroll-up n) (emit (format-scroll-up n)))
+(define (scroll-down n) (emit (format-scroll-down n)))
+(define (line-insert n) (emit (format-line-insert n)))
+(define (line-delete n) (emit (format-line-delete n)))
 ;; 擦除指定整行（1-based），清完光标回到原位
 (define (line-clear-row row) (emit (format-line-clear-row row)))
 (define (buffer-alt-enable) (emit format-buffer-alt-enable))
@@ -214,6 +226,8 @@
          cursor-hide cursor-show
          screen-clear screen-clear-below screen-clear-above
          line-clear line-clear-right line-clear-left line-clear-row
+         scroll-region scroll-region-reset scroll-up scroll-down
+         line-insert line-delete
          buffer-alt-enable buffer-alt-disable
          current-cursor-row current-cursor-col
          set-immediate-mode! set-buffered-mode! flush!

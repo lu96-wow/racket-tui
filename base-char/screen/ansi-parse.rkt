@@ -13,6 +13,7 @@
 ;;   CSI m SGR（16 色 / 256 色 / RGB / 属性）
 ;;   CSI ?25h/l 光标显隐   CSI ?1049h/l 备用缓冲
 ;;   CSI s/u 光标保存恢复  CSI r 滚动区域
+;;   CSI S/T 滚动上下       CSI L/M 插入/删除行
 ;;   ESC 7/8 (DECSC/DECRC)  ESC c (RIS)
 ;;   控制字符 CR / LF / BS / TAB / BEL
 ;; 其余序列忽略并记入 diag，不静默丢内容（会记录原始 final byte）。
@@ -204,15 +205,31 @@
     [(#\l) (when (eqv? (parser-private p) #\?) (set-modes! p ps #f))]
     [(#\s) (grid-save! g)]
     [(#\u) (grid-restore! g)]
-    [(#\r) (grid-set-scroll-region! g
-                                     (sub1 (max 1 (pget ps 0 1)))
-                                     (sub1 (max 1 (pget ps 1 (grid-rows g)))))]
+    [(#\r)
+     (unless (parser-private p)
+       (grid-set-scroll-region! g
+                                (sub1 (pget-positive ps 0 1))
+                                (sub1 (pget-positive ps 1 (grid-rows g))))
+       (grid-move! g 0 0))]                 ; DECSTBM 归位
+    [(#\S) (unless (parser-private p)
+              (grid-scroll-up! g (max 1 (or (pget ps 0 1) 1))))]
+    [(#\T) (unless (or (parser-private p) (> (length ps) 1))
+              (grid-scroll-down! g (max 1 (or (pget ps 0 1) 1))))]
+    [(#\L) (unless (parser-private p)
+              (grid-insert-lines! g (max 1 (or (pget ps 0 1) 1))))]
+    [(#\M) (unless (parser-private p)
+              (grid-delete-lines! g (max 1 (or (pget ps 0 1) 1))))]
     [(#\n) (void)]                          ; DSR 属于输入方向，忽略
     [else (note-diag! p (list 'csi (parser-private p) ps final))]))
 
 (define (pget ps i default)
   (define v (and (< i (length ps)) (list-ref ps i)))
   (if v v default))
+
+;; DEC 参数：省略或 0 都取默认值（DECSTBM 的 0 不是"第 0 行"）。
+(define (pget-positive ps i default)
+  (define v (and (< i (length ps)) (list-ref ps i)))
+  (if (and v (exact-positive-integer? v)) v default))
 
 ;; ── 私有模式 ─────────────────────────────────────────────
 
@@ -223,7 +240,10 @@
       [(47 1047 1049)
        (if on?
            (begin (set-parser-grid! p (parser-alt p))
-                  (grid-clear! (parser-alt p)))
+                  (grid-clear! (parser-alt p))
+                  ;; 与 base-char/session.rkt 的"每次 enable 都是全新 alt 屏"对齐：
+                  ;; 复用 parser-alt 时必须清掉上一次会话留下的滚动区域。
+                  (grid-reset-scroll-region! (parser-alt p)))
            (set-parser-grid! p (parser-main p)))]
       [else (void)])))
 

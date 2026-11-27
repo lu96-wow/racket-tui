@@ -191,10 +191,21 @@ Output directly to the terminal, displayed immediately:
 (buffer-alt-enable)
 (buffer-alt-disable)
 
+;; Scrolling (VT100 DECSTBM + SU/SD/IL/DL)
+(scroll-region 2 20)   ; region rows 2..20 (1-based, inclusive); homes cursor
+(scroll-up 1)          ; scroll region up 1 line (cursor unchanged)
+(scroll-down 1)
+(line-insert 1)        ; insert blank line(s) at cursor row
+(line-delete 1)
+(scroll-region-reset)  ; restore full-screen region; homes cursor
+
 ;; Positioned output
 (put-at 5 10 "Text")
 (put-at! 5 10 "Text")
 ```
+
+相对光标移动（`cursor-up/down/left/right`）的 `n = 0` 按 `1` 处理，与终端
+`CSI 0 A/B/C/D` 的语义一致。
 
 ### Color Output (Immediate)
 
@@ -260,6 +271,12 @@ Return byte strings without outputting, used for batch collection:
 | format-line-clear-right | Clear right | line-clear-right |
 | format-line-clear-left | Clear left | line-clear-left |
 | (format-line-clear-row row) | Clear given row, cursor restored | (line-clear-row row) |
+| (format-scroll-region top bottom) | Set scroll region (DECSTBM) | scroll-region |
+| format-scroll-region-reset | Reset scroll region | scroll-region-reset |
+| (format-scroll-up n) | Scroll region up (SU) | scroll-up |
+| (format-scroll-down n) | Scroll region down (SD) | scroll-down |
+| (format-line-insert n) | Insert lines (IL) | line-insert |
+| (format-line-delete n) | Delete lines (DL) | line-delete |
 | format-buffer-alt-enable | Enable alt buffer | buffer-alt-enable |
 | format-buffer-alt-disable | Disable alt buffer | buffer-alt-disable |
 | format-reset | Reset styling | style-reset |
@@ -269,6 +286,46 @@ Return byte strings without outputting, used for batch collection:
 | (format-256-fg n v) | 256 foreground bytes | put-256-fg |
 | (format-256-bg n v) | 256 background | put-256-bg |
 | (format-styled style-bytes v) | Styled text | put-styled |
+
+## Scrolling
+
+滚动区域是 VT100/ECMA-48 基线能力，不做能力探测；目标终端（xterm、VTE、
+kitty、foot、WezTerm、tmux、Linux console 等）都支持。
+
+```racket
+;; 只滚 row 2..20。DECSTBM 会把光标归位到 (1,1)，tracked cursor 同步更新。
+(scroll-region 2 20)
+(put-at 2 1 "new line")   ; 重画区域顶部
+(scroll-up 1)             ; 区域整体上滚，底部出现空行
+(scroll-region-reset)     ; 恢复全屏
+
+;; 在光标行插入/删除行（光标不动）
+(cursor-move 5 1)
+(line-insert 1)
+(line-delete 1)
+```
+
+- `scroll-up` / `scroll-down` / `line-insert` / `line-delete` 的 `n` 为 0 时按 1 处理。
+- `n` 超过区域高度时只作用于整个区域，不会越界。
+- 光标在滚动区域外时，`line-insert` / `line-delete` 是 no-op（与 xterm 一致）。
+- 这些原语只控制**应用输出**，不控制终端模拟器的 scrollback 历史。
+- 滚轮输入已经支持：`#:mouse` 回调会收到 `action = 'scroll`，`button` 为 `'up`/`'down`；
+  用它将 viewport 的 top-index 加/减即可。
+- 备用屏下没有 scrollback；主屏下的自然输出滚动会进入终端历史。
+- `tui-exit` / `with-tui` 退出时会自动发送 `CSI r` 恢复全屏区域，避免把会话状态留给 shell。
+
+底层等价序列：`CSI top;bottom r`、`CSI n S`、`CSI n T`、`CSI n L`、`CSI n M`。
+
+交互演示（全屏字符 + 可拖动矩形框 + 方向键滚动框内内容）：
+
+```bash
+racket demo/scroll.rkt
+```
+
+- 方向键：框内字符向对应方向滚动
+- 鼠标左键拖动框：移动窗口
+- 框内滚轮：上下滚动
+- `q` / `Esc`：退出
 
 ## Style System
 
@@ -635,6 +692,7 @@ More examples can be found in the `demo/` directory.
 | 定位输出 | `put-at` `put-at!` 及所有 `-at` / `-at!` 变体 |
 | 光标 | `cursor-move` `cursor-up` `cursor-hide` `cursor-show`、`put-cursor-save` / `put-cursor-restore` |
 | 屏幕 / 行 / 缓冲 | `screen-clear*` `line-clear*` `buffer-alt-enable/disable` |
+| 滚动 | `scroll-region` `scroll-region-reset` `scroll-up` `scroll-down` `line-insert` `line-delete` |
 | 颜色 | `put-fg/bg` `put-rgb-*` `put-256-*`（含 `-base`、`-at`、`-at!` 三档变体） |
 | 样式 | `style-define!` `style-apply!` `style-reset` `style->bytes`、`put-styled*` / `format-styled*`、构造器 `color-*` `attr-*` `clr-*` `bclr-*` |
 | 格式（返回 bytes） | 所有 `format-*` |

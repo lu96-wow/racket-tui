@@ -81,6 +81,45 @@
        (b:format-cursor-move 1 3) b:format-line-clear-right))
     (check-equal? op-text (parse-path ansi-bytes #:rows 4 #:cols 12)))
 
+  (test-case "滚动区域两路径一致（DECSTBM/SU/SD/IL/DL）"
+    (define (paint!)
+      (screen-clear)
+      (put-at 1 1 "A")
+      (put-at 2 1 "B")
+      (put-at 3 1 "C")
+      (put-at 4 1 "D")
+      (put-at 5 1 "E")
+      (put-at 6 1 "F"))
+    (define op-text
+      (op-path
+       (λ ()
+         (paint!)
+         (scroll-region 2 5)          ; DECSTBM 归位
+         (scroll-up 2)
+         (cursor-move 3 1)
+         (line-insert 1)
+         (line-delete 2)
+         (scroll-region-reset)
+         (scroll-down 1))
+       #:rows 6 #:cols 8))
+    (define ansi-bytes
+      (raw-bytes-append
+       b:format-screen-clear (b:format-cursor-move 1 1)
+       (b:format-content-at 1 1 "A")
+       (b:format-content-at 2 1 "B")
+       (b:format-content-at 3 1 "C")
+       (b:format-content-at 4 1 "D")
+       (b:format-content-at 5 1 "E")
+       (b:format-content-at 6 1 "F")
+       (b:format-scroll-region 2 5)
+       (b:format-scroll-up 2)
+       (b:format-cursor-move 3 1)
+       (b:format-line-insert 1)
+       (b:format-line-delete 2)
+       b:format-scroll-region-reset
+       (b:format-scroll-down 1)))
+    (check-equal? op-text (parse-path ansi-bytes #:rows 6 #:cols 8)))
+
   (test-case "归一化行为与 base 一致（防漂移）"
     ;; char 与 base 的事件结构体类型不同，比较语义摘要
     (define (char-sum ev)
@@ -153,7 +192,7 @@
     (define (ch) (integer->char (+ 65 (rnd 26))))
     (define (str) (list->string (for/list ([i (rnd 4)]) (if (zero? (rnd 6)) #\你 (ch)))))
     (define (rand-desc)
-      (case (rnd 16)
+      (case (rnd 21)
         [(0) (list 'move (rnd 9) (rnd 17))]
         [(1) (list 'text (str))]
         [(2) (list 'fg (rnd 256) (rnd 256) (rnd 256) (str))]
@@ -169,7 +208,12 @@
         [(12) (list 'col (rnd 17))]
         [(13) (list 'save-or-restore (rnd 2))]
         [(14) (list 'home)]
-        [(15) (list 'alt (rnd 2))]))
+        [(15) (list 'alt (rnd 2))]
+        [(16) (list 'scroll-region (add1 (rnd 8)) (add1 (rnd 8)))]
+        [(17) (list 'scroll-up (rnd 5))]
+        [(18) (list 'scroll-down (rnd 5))]
+        [(19) (list 'line-insert (rnd 5))]
+        [(20) (list 'line-delete (rnd 5))]))
     (define (desc->char d)
       (match d
         [(list 'move r c) (format-cursor-move r c)]
@@ -191,7 +235,12 @@
         [(list 'col n) (format-cursor-col n)]
         [(list 'save-or-restore k) (if (zero? k) format-cursor-save format-cursor-restore)]
         [(list 'home) format-cursor-home]
-        [(list 'alt k) (if (zero? k) format-buffer-alt-enable format-buffer-alt-disable)]))
+        [(list 'alt k) (if (zero? k) format-buffer-alt-enable format-buffer-alt-disable)]
+        [(list 'scroll-region top bot) (format-scroll-region top bot)]
+        [(list 'scroll-up n) (format-scroll-up n)]
+        [(list 'scroll-down n) (format-scroll-down n)]
+        [(list 'line-insert n) (format-line-insert n)]
+        [(list 'line-delete n) (format-line-delete n)]))
     (define (desc->base d)
       (match d
         [(list 'move r c) (b:format-cursor-move r c)]
@@ -213,7 +262,12 @@
         [(list 'col n) (b:format-cursor-col n)]
         [(list 'save-or-restore k) (if (zero? k) b:format-cursor-save b:format-cursor-restore)]
         [(list 'home) b:format-cursor-home]
-        [(list 'alt k) (if (zero? k) b:format-buffer-alt-enable b:format-buffer-alt-disable)]))
+        [(list 'alt k) (if (zero? k) b:format-buffer-alt-enable b:format-buffer-alt-disable)]
+        [(list 'scroll-region top bot) (b:format-scroll-region top bot)]
+        [(list 'scroll-up n) (b:format-scroll-up n)]
+        [(list 'scroll-down n) (b:format-scroll-down n)]
+        [(list 'line-insert n) (b:format-line-insert n)]
+        [(list 'line-delete n) (b:format-line-delete n)]))
     (define descs (for/list ([i 300]) (rand-desc)))
     (define cg (parameterize ([current-screen-size (cons rows cols)])
                  (with-tui (λ () (for ([d descs]) (emit (desc->char d))) (the-screen)))))

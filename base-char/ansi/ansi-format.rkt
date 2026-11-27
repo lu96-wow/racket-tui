@@ -16,6 +16,9 @@
          format-screen-clear format-screen-clear-below format-screen-clear-above
          format-line-clear format-line-clear-right format-line-clear-left
          format-line-clear-row
+         format-scroll-region format-scroll-region-reset
+         format-scroll-up format-scroll-down
+         format-line-insert format-line-delete
          format-buffer-alt-enable format-buffer-alt-disable
          format-reset
          format-fg-base format-bg-base
@@ -55,16 +58,27 @@
 (define format-line-clear (op 'erase-line '(2)))
 (define format-line-clear-right (op 'erase-line '(0)))
 (define format-line-clear-left (op 'erase-line '(1)))
+(define format-scroll-region-reset (op 'scroll-region-reset '()))
 (define format-buffer-alt-enable (op 'alt-enable '()))
 (define format-buffer-alt-disable (op 'alt-disable '()))
 (define format-reset (op 'sgr '(0)))
 
 (define (format-cursor-move row col) (op 'move-abs (list row col)))
-(define (format-cursor-up n) (op 'move-rel (list (- n) 0)))
-(define (format-cursor-down n) (op 'move-rel (list n 0)))
-(define (format-cursor-right n) (op 'move-rel (list 0 n)))
-(define (format-cursor-left n) (op 'move-rel (list 0 (- n))))
+(define (format-cursor-up n) (op 'move-rel (list (- (max 1 n)) 0)))
+(define (format-cursor-down n) (op 'move-rel (list (max 1 n) 0)))
+(define (format-cursor-right n) (op 'move-rel (list 0 (max 1 n))))
+(define (format-cursor-left n) (op 'move-rel (list 0 (- (max 1 n)))))
 (define (format-cursor-col n) (op 'move-col (list n)))
+
+;; ── 滚动 ─────────────────────────────────────────────────
+;; 与 base/ansi/ansi-format.rkt 同语义；应用 op 时由 grid 夹紧/退回全屏。
+(define (format-scroll-region top bottom)
+  (op 'scroll-region (list (max 1 top) (max 1 bottom))))
+
+(define (format-scroll-up n)   (op 'scroll-up   (list (max 1 n))))
+(define (format-scroll-down n) (op 'scroll-down (list (max 1 n))))
+(define (format-line-insert n) (op 'line-insert (list (max 1 n))))
+(define (format-line-delete n) (op 'line-delete (list (max 1 n))))
 
 ;; 擦除指定整行（1-based），save/move/erase/restore 作为 op 交给 grid，
 ;; 终端光标与 grid 跟踪光标都保持原位。

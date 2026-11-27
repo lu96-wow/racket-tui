@@ -108,7 +108,7 @@ Racket 允许显式 `require` 覆盖 `#lang` 的初始导入，所以：
 (the-screen)                           ; 当前网格；没有就按尺寸新建
 (call-with-screen g thunk)             ; 临时切换到指定网格
 (tui-init)                             ; 手动初始化（同样读 current-screen-size）
-(tui-exit)                             ; 清理（仅复位 newline-var）
+(tui-exit)                             ; 清理（复位 newline-var + 滚动区域）
 ```
 
 `with-tui` / `with-tui-nobuffer` / `with-tui-nobuffer-echo` 都存在且语义一致
@@ -129,6 +129,29 @@ Racket 允许显式 `require` 覆盖 `#lang` 的初始导入，所以：
 
 - 宽字符左格放字符、右半格 `#f` 渲染为空串，保证列对齐。
 - `#:trim-right?` 默认 `#t`，去掉行尾空白；需要精确比对时传 `#f`。
+
+---
+
+## 滚动
+
+char 后端与 base 同名，输出到内存网格（不是终端字节）：
+
+```racket
+(scroll-region 2 5)      ; DECSTBM，1-based 闭区间；光标归位
+(scroll-up 1)            ; SU
+(scroll-down 1)          ; SD
+(line-insert 1)          ; IL，光标在区域外时 no-op
+(line-delete 1)          ; DL，光标在区域外时 no-op
+(scroll-region-reset)    ; CSI r，恢复全屏
+```
+
+- `format-scroll-*` / `format-line-insert` / `format-line-delete` 返回 op-seq，
+  可用于 `bytes-append` 批量拼接。
+- `with-tui` / `tui-exit` 退出时会把当前屏的滚动区域恢复为全屏。
+- 重新进入备用屏会得到全新网格，滚动区域也重置为全屏（与 base 的 `?1049h` 对齐）。
+- 更底层的 `grid-set-scroll-region!`、`grid-scroll-up!`、`grid-scroll-down!`、
+  `grid-insert-lines!`、`grid-delete-lines!` 在 `grid.rkt` 中导出。
+- ANSI 解析器支持 `CSI r/S/T/L/M`，可用于 op 路径对拍。
 
 ---
 
@@ -413,7 +436,9 @@ char 后端的输入有两个语义：
               scroll-top scroll-bottom))
 ```
 
-常用：`make-grid`、`grid-ref`、`grid->text`、`blank-cell`、`cell-default?`。
+常用：`make-grid`、`grid-ref`、`grid->text`、`blank-cell`、`cell-default?`；
+滚动：`grid-set-scroll-region!`、`grid-reset-scroll-region!`、`grid-scroll-up!`、
+`grid-scroll-down!`、`grid-insert-lines!`、`grid-delete-lines!`。
 
 **ANSI 解析器**（`base-char/screen/ansi-parse.rkt`，仅作测试预言机）：
 
@@ -426,7 +451,7 @@ char 后端的输入有两个语义：
 ```
 
 特性：增量（escape / UTF-8 可跨 chunk 分片）、宽字符、`DECSC/DECRC`、
-`?1049` 备用缓冲、SGR（16/256/RGB/属性）。
+`?1049` 备用缓冲、`DECSTBM` 滚动区域、`SU/SD/IL/DL`、SGR（16/256/RGB/属性）。
 
 ---
 
@@ -452,7 +477,7 @@ char 后端的输入有两个语义：
 | 类别 | 函数 |
 |---|---|
 | 入口 | `with-tui` `with-tui-nobuffer` `with-tui-nobuffer-echo` `tui-init` `tui-exit` |
-| 输出（与 base 同名） | `put-*` `format-*` `cursor-*` `screen-*` `line-*` `buffer-alt-*` `style-*` `put-styled*` |
+| 输出（与 base 同名） | `put-*` `format-*` `cursor-*` `screen-*` `line-*` `scroll-*` `buffer-alt-*` `style-*` `put-styled*` |
 | 会话 | `current-screen` `current-screen-size` `the-screen` `call-with-screen` `screen-alt-enable!` `screen-alt-disable!` `screen-alt-active?` |
 | 字符图 | `char-frame` `screen->text` `screen->lines` `grid->text` `grid->lines` |
 | 光标 | `get-cursor` `update-cursor!` `screen-cursor` `screen-cursor-cell` `screen-size` |

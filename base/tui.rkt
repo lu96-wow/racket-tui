@@ -12,8 +12,8 @@
 ;;   0 terminal? → 1 raw → 2 newline → 3 probe → 4 features
 ;;   → 5 保存/设置 current-features 与 current-key-protocol → 6 颜色 registry
 ;;   → 7 resize → 8 plan(alt → mouse → paste，均按能力)
-;; 退出：plan 逆序禁用 → cursor-show/style-reset → exit-raw
-;;   → resize-stop → reset-newline → 恢复 features / current-key-protocol
+;; 退出：plan 逆序禁用 → scroll-region-reset → cursor-show/style-reset
+;;   → exit-raw → resize-stop → reset-newline → 恢复 features / current-key-protocol
 ;;
 ;; current-key-protocol（输入解码协议）由本会话保存/恢复。
 ;; ════════════════════════════════════════════════════════════════
@@ -116,6 +116,8 @@
                  #:on-error (λ (a e)
                               (eprintf "tui-exit: disable ~a failed: ~a\n"
                                        (faction-label a) (exn-message e))))
+  ;; 滚动区域是会话级状态：即使应用忘了 reset，也不能留给 shell。
+  (cleanup-step "scroll-region-reset" scroll-region-reset)
   (cleanup-step "cursor-show" cursor-show)
   (cleanup-step "style-reset" style-reset)
   (cleanup-step "exit-raw-mode!" exit-raw-mode!)

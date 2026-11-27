@@ -22,6 +22,7 @@
          grid-carriage-return! grid-backspace! grid-tab!
          grid-erase-display! grid-erase-line!
          grid-scroll-up! grid-scroll-down! grid-set-scroll-region!
+         grid-reset-scroll-region! grid-insert-lines! grid-delete-lines!
          grid-save! grid-restore! grid-saved?
          set-grid-fg! set-grid-bg! set-grid-attrs!
          grid-add-attr! grid-remove-attr!)
@@ -110,28 +111,72 @@
 
 ;; ── 滚动 ─────────────────────────────────────────────────
 
+;; n 按 1 起算并夹到区域高度：CSI 0S / CSI 99S 与终端行为一致。
 (define (grid-scroll-up! g n)
   (define top (grid-scroll-top g))
   (define bot (grid-scroll-bottom g))
   (define cells (grid-cells g))
-  (for ([i (in-range top (add1 (- bot n)))])
-    (vector-set! cells i (vector-copy (vector-ref cells (+ i n)))))
-  (for ([i (in-range (add1 (- bot n)) (add1 bot))])
+  (define k (max 1 (min n (add1 (- bot top)))))
+  (set-grid-wrap-pending?! g #f)
+  (for ([i (in-range top (add1 (- bot k)))])
+    (vector-set! cells i (vector-copy (vector-ref cells (+ i k)))))
+  (for ([i (in-range (add1 (- bot k)) (add1 bot))])
     (vector-set! cells i (make-vector (grid-cols g) blank-cell))))
 
 (define (grid-scroll-down! g n)
   (define top (grid-scroll-top g))
   (define bot (grid-scroll-bottom g))
   (define cells (grid-cells g))
-  (for ([i (in-range bot (+ top n -1) -1)])
-    (vector-set! cells i (vector-copy (vector-ref cells (- i n)))))
-  (for ([i (in-range top (+ top n))])
+  (define k (max 1 (min n (add1 (- bot top)))))
+  (set-grid-wrap-pending?! g #f)
+  (for ([i (in-range bot (+ top k -1) -1)])
+    (vector-set! cells i (vector-copy (vector-ref cells (- i k)))))
+  (for ([i (in-range top (+ top k))])
     (vector-set! cells i (make-vector (grid-cols g) blank-cell))))
 
 (define (grid-set-scroll-region! g top bottom)
-  (set-grid-scroll-top! g (max 0 (min (sub1 (grid-rows g)) top)))
-  (set-grid-scroll-bottom! g (max (grid-scroll-top g)
-                                  (min (sub1 (grid-rows g)) bottom))))
+  (define max-row (max 0 (sub1 (grid-rows g))))
+  (define t (max 0 (min max-row top)))
+  (define b (max 0 (min max-row bottom)))
+  (set-grid-wrap-pending?! g #f)
+  ;; 非法区域（top >= bottom）与 DECSTBM 一样退回全屏。
+  (cond
+    [(>= t b)
+     (set-grid-scroll-top! g 0)
+     (set-grid-scroll-bottom! g max-row)]
+    [else
+     (set-grid-scroll-top! g t)
+     (set-grid-scroll-bottom! g b)]))
+
+(define (grid-reset-scroll-region! g)
+  (grid-set-scroll-region! g 0 (sub1 (grid-rows g))))
+
+;; IL / DL：只在滚动区域内、且光标位于区域内时生效；光标不动。
+(define (grid-insert-lines! g n)
+  (define top (grid-scroll-top g))
+  (define bot (grid-scroll-bottom g))
+  (define r (grid-cursor-row g))
+  (set-grid-wrap-pending?! g #f)
+  (when (<= top r bot)
+    (define cells (grid-cells g))
+    (define k (max 1 (min n (add1 (- bot r)))))
+    (for ([i (in-range bot (+ r k -1) -1)])
+      (vector-set! cells i (vector-copy (vector-ref cells (- i k)))))
+    (for ([i (in-range r (+ r k))])
+      (vector-set! cells i (make-vector (grid-cols g) blank-cell)))))
+
+(define (grid-delete-lines! g n)
+  (define top (grid-scroll-top g))
+  (define bot (grid-scroll-bottom g))
+  (define r (grid-cursor-row g))
+  (set-grid-wrap-pending?! g #f)
+  (when (<= top r bot)
+    (define cells (grid-cells g))
+    (define k (max 1 (min n (add1 (- bot r)))))
+    (for ([i (in-range r (add1 (- bot k)))])
+      (vector-set! cells i (vector-copy (vector-ref cells (+ i k)))))
+    (for ([i (in-range (add1 (- bot k)) (add1 bot))])
+      (vector-set! cells i (make-vector (grid-cols g) blank-cell)))))
 
 ;; ── 控制字符 ─────────────────────────────────────────────
 

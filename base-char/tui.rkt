@@ -29,6 +29,8 @@
 ;; 与 base 的 tui-exit 一致：退出时恢复主屏（即便 body 出错时停在 alt）
 (define (char-exit!)
   (screen-alt-disable!)
+  ;; 与 base 的 tui-exit 对齐：滚动区域是会话级状态，退出时恢复全屏。
+  (grid-reset-scroll-region! (the-screen))
   (reset-newline-var))
 
 ;; ── 与 base 同名 ─────────────────────────────────────────

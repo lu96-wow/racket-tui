@@ -156,3 +156,6 @@
   传给 `assemble-caps`，保持纯函数、可测。
 - `#:kitty-graphics? #t` 会发 APC 查询；不消费 APC 的终端可能把字节泄漏到屏幕，故默认关闭。
 - 终止用"读到静默"（`#:idle`），不是 DA1 早停：回复非严格有序，早停会漏读并泄漏给 shell。
+- 滚动原语 `DECSTBM` / `SU` / `SD` / `IL` / `DL` 是 VT100 基线能力，**不通过 DECRQM 探测**；
+  本模块的 `features` 也不含滚动字段。可选的 `1007`（alternate scroll）、`1014`
+  （fastScroll）等模式仍可用 `'full` 或 `mouse-extra` 分组查询。

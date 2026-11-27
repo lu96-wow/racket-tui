@@ -49,10 +49,22 @@
   (string->bytes/utf-8 (unbox newline-var)))
 
 ;; 光标控制
-(define (cursor-up n)   (put-bytes (format-cursor-up n))   (set-cursor! (max 1 (- current-cursor-row n)) current-cursor-col))
-(define (cursor-down n) (put-bytes (format-cursor-down n)) (set-cursor! (+ current-cursor-row n) current-cursor-col))
-(define (cursor-right n)(put-bytes (format-cursor-right n))(set-cursor! current-cursor-row (+ current-cursor-col n)))
-(define (cursor-left n) (put-bytes (format-cursor-left n)) (set-cursor! current-cursor-row (max 1 (- current-cursor-col n))))
+(define (cursor-up n)
+  (define k (max 1 n))
+  (put-bytes (format-cursor-up k))
+  (set-cursor! (max 1 (- current-cursor-row k)) current-cursor-col))
+(define (cursor-down n)
+  (define k (max 1 n))
+  (put-bytes (format-cursor-down k))
+  (set-cursor! (+ current-cursor-row k) current-cursor-col))
+(define (cursor-right n)
+  (define k (max 1 n))
+  (put-bytes (format-cursor-right k))
+  (set-cursor! current-cursor-row (+ current-cursor-col k)))
+(define (cursor-left n)
+  (define k (max 1 n))
+  (put-bytes (format-cursor-left k))
+  (set-cursor! current-cursor-row (max 1 (- current-cursor-col k))))
 (define (cursor-move row col) (put-bytes (format-cursor-move row col)) (set-cursor! row col))
 (define (cursor-col n)  (put-bytes (format-cursor-col n)) (set-cursor! current-cursor-row n))
 (define (cursor-home)   (put-bytes format-cursor-home) (set-cursor! 1 1))
@@ -66,6 +78,19 @@
 (define (line-clear)          (put-bytes format-line-clear))
 (define (line-clear-right)    (put-bytes format-line-clear-right))
 (define (line-clear-left)     (put-bytes format-line-clear-left))
+
+;; 滚动区域（DECSTBM）。终端会把光标归位到 (1,1)，这里同步 tracked cursor。
+(define (scroll-region top bottom)
+  (put-bytes (format-scroll-region top bottom))
+  (set-cursor! 1 1))
+(define (scroll-region-reset)
+  (put-bytes format-scroll-region-reset)
+  (set-cursor! 1 1))
+;; SU / SD / IL / DL 不移动光标。
+(define (scroll-up n)   (put-bytes (format-scroll-up n)))
+(define (scroll-down n) (put-bytes (format-scroll-down n)))
+(define (line-insert n) (put-bytes (format-line-insert n)))
+(define (line-delete n) (put-bytes (format-line-delete n)))
 
 ;; 擦除指定整行（1-based），清完光标回到原位（终端光标与跟踪光标都不变）
 (define (line-clear-row row)  (put-bytes (format-line-clear-row row)))
@@ -159,6 +184,8 @@
          cursor-hide cursor-show
          screen-clear screen-clear-below screen-clear-above
          line-clear line-clear-right line-clear-left line-clear-row
+         scroll-region scroll-region-reset scroll-up scroll-down
+         line-insert line-delete
          buffer-alt-enable buffer-alt-disable
          current-cursor-row current-cursor-col
          set-immediate-mode! set-buffered-mode! flush!

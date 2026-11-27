@@ -10,6 +10,9 @@
          format-screen-clear format-screen-clear-below format-screen-clear-above
          format-line-clear format-line-clear-right format-line-clear-left
          format-line-clear-row
+         format-scroll-region format-scroll-region-reset
+         format-scroll-up format-scroll-down
+         format-line-insert format-line-delete
          format-buffer-alt-enable format-buffer-alt-disable
          format-reset
          ;; 纯转义序列 (base)
@@ -57,6 +60,7 @@
 (define format-line-clear #"\e[2K")
 (define format-line-clear-right #"\e[0K")
 (define format-line-clear-left #"\e[1K")
+(define format-scroll-region-reset #"\e[r")  ; DECSTBM reset → 全屏滚动区域
 (define format-buffer-alt-enable #"\e[?1049h")
 (define format-buffer-alt-disable #"\e[?1049l")
 (define format-reset #"\e[0m")
@@ -67,19 +71,43 @@
   (string->bytes/utf-8 (format "\e[~a;~aH" (max 1 row) (max 1 col))))
 
 (define (format-cursor-up n)
-  (string->bytes/utf-8 (format "\e[~aA" n)))
+  (string->bytes/utf-8 (format "\e[~aA" (max 1 n))))
 
 (define (format-cursor-down n)
-  (string->bytes/utf-8 (format "\e[~aB" n)))
+  (string->bytes/utf-8 (format "\e[~aB" (max 1 n))))
 
 (define (format-cursor-right n)
-  (string->bytes/utf-8 (format "\e[~aC" n)))
+  (string->bytes/utf-8 (format "\e[~aC" (max 1 n))))
 
 (define (format-cursor-left n)
-  (string->bytes/utf-8 (format "\e[~aD" n)))
+  (string->bytes/utf-8 (format "\e[~aD" (max 1 n))))
 
 (define (format-cursor-col n)
   (string->bytes/utf-8 (format "\e[~aG" n)))
+
+;; ── 滚动 ─────────────────────────────────────────────────
+;; DECSTBM：top/bottom 是 1-based 闭区间。终端收到后会先把光标归位到
+;; (1,1)，put-* 包装层同步 tracked cursor。非法区域退回全屏（CSI r）。
+(define (format-scroll-region top bottom)
+  (define t (max 1 top))
+  (define b (max 1 bottom))
+  (if (>= t b)
+      format-scroll-region-reset
+      (string->bytes/utf-8 (format "\e[~a;~ar" t b))))
+
+;; SU / SD：n 的 0 与省略都按 1 处理
+(define (format-scroll-up n)
+  (string->bytes/utf-8 (format "\e[~aS" (max 1 n))))
+
+(define (format-scroll-down n)
+  (string->bytes/utf-8 (format "\e[~aT" (max 1 n))))
+
+;; IL / DL：在光标行插入/删除 n 行
+(define (format-line-insert n)
+  (string->bytes/utf-8 (format "\e[~aL" (max 1 n))))
+
+(define (format-line-delete n)
+  (string->bytes/utf-8 (format "\e[~aM" (max 1 n))))
 
 ;; 擦除指定整行（1-based），DECSC/DECRC 由终端保存/恢复光标，
 ;; 既不移动终端光标，也不改变跟踪的光标位置。

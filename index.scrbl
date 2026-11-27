@@ -138,6 +138,7 @@ Knowing any one tier, the other two can be derived.
                (list "Positioned output" @elem{@racket[put-at] @racket[put-at!]})
                (list "Cursor" @elem{@racket[cursor-move] @racket[put-cursor-save]})
                (list "Screen / line / buffer" @elem{@racket[screen-clear] @racket[line-clear] @racket[buffer-alt-enable]})
+               (list "Scrolling" @elem{@racket[scroll-region] @racket[scroll-up] @racket[line-insert]})
                (list "Colors" @elem{@racket[put-fg] @racket[put-rgb-fg] @racket[put-256-fg]})
                (list "Styles" @elem{@racket[style-define!] @racket[put-styled] @racket[color-fg]})
                (list "Format (returns bytes)" @elem{@racket[format-fg] @racket[format-cursor-move]})
@@ -300,6 +301,11 @@ Saves the cursor position (DECSC).
 @defproc[(put-cursor-restore) void?]
 Restores the saved cursor position (DECRC).
 
+For the relative cursor moves (@racket[cursor-up], @racket[cursor-down],
+@racket[cursor-left], @racket[cursor-right]) and their @tt{format-}
+counterparts, @racket[0] is treated as @racket[1], matching terminal
+behaviour for @tt{CSI 0 A/B/C/D}.
+
 @subsection{Screen and lines}
 
 @defproc[(screen-clear) void?]
@@ -313,6 +319,45 @@ Clears the whole given row (1-based) without moving the terminal cursor and
 without changing the tracked cursor position.
 @defproc[(buffer-alt-enable) void?]
 @defproc[(buffer-alt-disable) void?]
+
+@subsection{Scrolling}
+
+These are the VT100/ECMA-48 scrolling primitives. They are baseline
+capabilities of the supported terminals, so they are not gated by capability
+probing. A terminal scrolling region only affects application output; it does
+not control the emulator's scrollback history. @racket[tui-exit] (and therefore
+every @racket[with-tui] form) resets the region with
+@racket[scroll-region-reset] before restoring the terminal.
+
+@defproc[(scroll-region [top exact-positive-integer?] [bottom exact-positive-integer?]) void?]
+Sets the vertical scrolling region to the inclusive 1-based range
+@racket[top]..@racket[bottom] (@tt{CSI top;bottom r}, DECSTBM). Like a real
+terminal, this moves the cursor to @racket[(1 1)]; the tracked cursor is
+updated accordingly. If @racket[top] is not less than @racket[bottom], the
+full-screen region is restored instead.
+@defproc[(scroll-region-reset) void?]
+Restores the full-screen scrolling region and homes the cursor (@tt{CSI r}).
+@defproc[(scroll-up [n exact-nonnegative-integer?]) void?]
+Scrolls the current region up by @racket[n] lines (@tt{CSI n S}, SU); the
+cursor does not move. @racket[0] is treated as @racket[1].
+@defproc[(scroll-down [n exact-nonnegative-integer?]) void?]
+Scrolls the current region down by @racket[n] lines (@tt{CSI n T}, SD).
+@defproc[(line-insert [n exact-nonnegative-integer?]) void?]
+Inserts @racket[n] blank lines at the cursor row inside the current region
+(@tt{CSI n L}, IL). No-op when the cursor is outside the region.
+@defproc[(line-delete [n exact-nonnegative-integer?]) void?]
+Deletes @racket[n] lines starting at the cursor row inside the current region
+(@tt{CSI n M}, DL). No-op when the cursor is outside the region.
+
+For a scrolling viewport, pair these with @racket[put-at] or the
+@racket[put-at!] family so only the changed rows need to be repainted. Mouse
+wheel input is delivered as a normal mouse event with action
+@racket['scroll]; see @racket[mouse-scroll?].
+
+A complete interactive example lives in @filepath{demo/scroll.rkt}: it fills
+the screen with characters, draws a draggable rectangle, scrolls the content
+inside it with the arrow keys, and supports dragging with the left mouse
+button.
 
 @subsection{Flush mode}
 
@@ -574,6 +619,17 @@ Coordinates are 1-based; @racket[0] is treated as @racket[1].
 @defthing[format-line-clear-right bytes?]
 @defthing[format-line-clear-left bytes?]
 @defproc[(format-line-clear-row [row exact-nonnegative-integer?]) bytes?]
+@defproc[(format-scroll-region [top exact-positive-integer?] [bottom exact-positive-integer?]) bytes?]
+Returns DECSTBM bytes (@tt{CSI top;bottom r}). If @racket[top] is not less
+than @racket[bottom], returns @racket[format-scroll-region-reset]. Writing
+these bytes makes the terminal home its cursor; use
+@racket[scroll-region] if you also want the tracked cursor updated.
+@defthing[format-scroll-region-reset bytes?]
+@defproc[(format-scroll-up [n exact-nonnegative-integer?]) bytes?]
+@defproc[(format-scroll-down [n exact-nonnegative-integer?]) bytes?]
+@defproc[(format-line-insert [n exact-nonnegative-integer?]) bytes?]
+@defproc[(format-line-delete [n exact-nonnegative-integer?]) bytes?]
+Return @tt{SU/SD/IL/DL} bytes. @racket[0] is treated as @racket[1].
 @defthing[format-buffer-alt-enable bytes?]
 @defthing[format-buffer-alt-disable bytes?]
 @defthing[format-reset bytes?]
@@ -585,8 +641,10 @@ Coordinates are 1-based; @racket[0] is treated as @racket[1].
 @defthing[format-reverse bytes?]
 The zero-argument escape sequences above are predefined @racket[bytes?]
 constants (for example @racket[format-reset] is @racket[#"\e[0m"]); pass
-them to @racket[put-bytes] or combine them with @racket[bytes-append]. Only
-@racket[format-line-clear-row] is a procedure.
+them to @racket[put-bytes] or combine them with @racket[bytes-append].
+Parameterized sequences (@racket[format-line-clear-row] and the
+@racket[format-scroll-*] / @racket[format-line-insert] /
+@racket[format-line-delete] procedures) return bytes when called.
 
 @defproc[(format-content [v any/c]) bytes?]
 Converts @racket[v] to a byte string (bytes pass through, strings become
