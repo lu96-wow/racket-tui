@@ -324,8 +324,13 @@ without changing the tracked cursor position.
 
 These are the VT100/ECMA-48 scrolling primitives. They are baseline
 capabilities of the supported terminals, so they are not gated by capability
-probing. A terminal scrolling region only affects application output; it does
-not control the emulator's scrollback history. @racket[tui-exit] (and therefore
+probing. They scroll @emph{whole rows across the full terminal width};
+@racket[scroll-region] only sets top/bottom margins. Arbitrary rectangular
+scrolling (only some columns) is not a VT100 baseline feature. The rectangle in
+@filepath{demo/scroll.rkt} is an application-level viewport using per-cell
+redraw, not native rectangular scrolling. Native left/right margins would
+require @tt{DECSLRM} (@tt{CSI ?69h} plus @tt{CSI Pl;Pr s}), which is not
+implemented here and is less universally supported. @racket[tui-exit] (and therefore
 every @racket[with-tui] form) resets the region with
 @racket[scroll-region-reset] before restoring the terminal.
 
@@ -989,6 +994,19 @@ Predicates on the raw mouse @racket[detail] list.
 @defproc[(get-resize-cols [data (cons/c exact-positive-integer? exact-positive-integer?)]) exact-positive-integer?]
 @defproc[(get-resize-size [data (cons/c exact-positive-integer? exact-positive-integer?)]) (values exact-positive-integer? exact-positive-integer?)]
 
+@subsection{CSI extension hook}
+
+@racket[current-csi-event-parser] is a parameter holding either @racket[#f] or a
+procedure @racket[(-> bytes (or/c event? #f))]. It receives an already-framed
+CSI byte string after paste/mouse handling and before the legacy ANSI parser.
+Returning an event claims the sequence; returning @racket[#f] falls back to the
+normal parser.
+
+Claimed events are returned by @racket[read-event/raw] as
+@racket[(values EVENT-READY event #f)], and @racket[normalize-event] passes the
+event through unchanged. The @tt{tui/kitty} keyboard protocol is implemented
+with this hook.
+
 @section{Terminal}
 
 @defproc[(terminal?) boolean?]
@@ -1307,6 +1325,230 @@ one diff per change:
 ]
 
 The full reference lives in @tt{base-char/README.md} in the source repository.
+
+@section{Kitty backend (@tt{tui/kitty})}
+
+@tt{tui/kitty} is an explicit startup path for terminals that support the kitty
+keyboard protocol. It reuses the whole @tt{base} terminal/output stack; it is
+not a fork. After changing @racket[(require tui)] to
+@racket[(require tui/kitty)], the existing output, style and input APIs remain
+available.
+
+@subsection{Entry and lifecycle}
+
+@racketblock[
+(require tui/kitty)
+
+(with-kitty
+ (lambda ()
+   (screen-clear)
+   (define ev (read-event))
+   ...))
+]
+
+@racket[(with-kitty thunk #:flags flags #:strict? strict?
+                    #:probe-graphics? probe?)] starts a session.
+
+@itemlist[
+  @item{@racket[#:flags] defaults to @racket[1] (disambiguate).
+        Use @racket[3] for press/repeat/release.}
+  @item{@racket[#:strict?] defaults to @racket[#f]: if the terminal does not
+        answer the kitty keyboard query, print a warning and fall back to ANSI.
+        With @racket[#t], raise an error instead.}
+  @item{@racket[#:probe-graphics?] defaults to @racket[#f]. Enabling it sends
+        the graphics and Unicode-placeholder APC queries.}
+]
+
+The same lifecycle is available in the variants
+@racket[with-kitty-nobuffer], @racket[with-kitty-nobuffer-echo],
+@racket[tui-init-kitty], @racket[tui-init-kitty-no-buffer],
+@racket[tui-init-kitty-no-buffer-echo] and @racket[tui-exit-kitty].
+
+On entry the kitty keyboard flags are pushed with @tt{CSI > flags u}; on exit
+they are popped with @tt{CSI < u} before the alternate screen is closed.
+@racket[with-kitty] also deletes images created in the session when the image
+cache is non-empty, and restores the previous parser, protocol, graphics
+parameters and image cache.
+
+@subsection{Unified events}
+
+User code only needs to handle @racket[key-event]. A
+@racket[kitty-key-event] is a subtype, but a separate branch is not required.
+
+@racketblock[
+(define ev (read-event))
+(match ev
+  [(key-event key mods)
+   (list key
+         mods
+         (key-event-type ev)     ; 'press | 'repeat | 'release
+         (key-event-text ev)     ; string | #f
+         (key-event-shifted-key ev)
+         (key-event-base-key ev))])
+]
+
+Generic accessors work for both ANSI and kitty events:
+
+@itemlist[
+  @item{@racket[key-event-type] --- @racket['press] for plain ANSI events.}
+  @item{@racket[key-event-text], @racket[key-event-shifted-key],
+        @racket[key-event-base-key] --- @racket[#f] for plain ANSI events.}
+  @item{@racket[key-event-press?], @racket[key-event-repeat?],
+        @racket[key-event-release?].}
+  @item{@racket[mods-super?], @racket[mods-hyper?], @racket[mods-meta?],
+        @racket[mods-caps-lock?], @racket[mods-num-lock?] --- return @racket[#f]
+        for plain ANSI @racket[mods].}
+]
+
+The detailed @racket[kitty-key-event] and @racket[kitty-mods] accessors remain
+available, but are not required for normal use. The low-level
+@racket[read-event/raw] interface may return @racket[EVENT-READY] for kitty
+keys; application logic should use @racket[read-event] or
+@racket[build-input].
+
+@subsection{build-input}
+
+The @tt{tui/kitty} @racket[build-input] adds @racket[#:key-release] and
+@racket[#:key-repeat]:
+
+@racketblock[
+(build-input
+ #:key         (lambda (key mods) ...)
+ #:text        (lambda (s) ...)
+ #:key-release (lambda (key mods) ...)
+ #:key-repeat  (lambda (key mods) ...)
+ #:paste       (lambda (bytes) ...)
+ #:mouse       (lambda (action button x y mods) ...)
+ #:resize      (lambda (rows cols) ...)
+ #:any         (lambda (ev) ...))
+]
+
+Release events are not delivered to @racket[#:key] by default. Repeat events
+go to @racket[#:key-repeat] when provided, otherwise they are treated as
+presses. Super/Hyper/Meta are routed to @racket[#:key] instead of being treated
+as text, while CapsLock/NumLock do not block text input.
+
+@subsection{Keyboard parser coverage}
+
+The pure parser in @tt{base-kitty/key-parse.rkt} handles:
+
+@itemlist[
+  @item{@tt{CSI unicode-key-code:alternate-key-codes ; modifiers:event-type ; text u}}
+  @item{@tt{CSI number ; modifiers:event-type ~}}
+  @item{@tt{CSI 1 ; modifiers:event-type [ABCDEFHPQS]}}
+  @item{press / repeat / release and all kitty modifiers}
+  @item{alternate shifted key, base layout key and associated text}
+  @item{F1--F24, KP keys, CapsLock/ScrollLock/NumLock/Menu/PrintScreen/Pause}
+  @item{@tt{CSI ? flags u} query replies are ignored}
+  @item{@tt{CSI 1;5R} is left to the Cursor Position Report, not treated as F3}
+]
+
+Unrecognized sequences fall back to the base ANSI parser, including
+@tt{modifyOtherKeys}.
+
+@subsection{Graphics cache and placements}
+
+Graphics output is opt-in:
+
+@racketblock[
+(with-kitty #:probe-graphics? #t
+ (lambda ()
+   (define img (kitty-image 1 2 1 'rgb #"\0\0\0\0\0\0"))
+   (put-kitty-image img)))
+]
+
+@racket[probe-kitty-graphics!] sends both the basic graphics query and the
+Unicode-placeholder feature query @tt{a=q,i=31,e=T,U=1}. Results are available
+as @racket[current-kitty-graphics?] and
+@racket[current-kitty-unicode-placeholders?].
+
+@racketblock[
+;; First call: a=t transmit + a=p place. Second call: only a=p.
+(put-kitty-image img)
+(put-kitty-image img)
+
+;; Explicit placement id; reusing it replaces the previous placement.
+(kitty-place-image img #:placement-id 7)
+(kitty-place-image-at 5 10 img #:placement-id 7)
+
+;; Scaled placement
+(put-kitty-image-at 5 10 img #:columns 24 #:rows 8)
+
+(kitty-cache-image 1)
+(kitty-cache-placement 1 7)
+(kitty-cache-placements)
+(kitty-cache-empty?)
+
+(kitty-placement-delete 1 7)   ; d=i, keep image data
+(kitty-image-delete 1)         ; d=I, delete image and placements
+(kitty-image-delete-all)       ; d=A, also clears the cache
+]
+
+Images are cached by id. Reusing the same id with identical data avoids
+retransmission; changing the data retransmits and invalidates that id's cached
+placements. @tt{a=t} and @tt{a=p} use @tt{q=2} so the terminal does not send
+acknowledgements into the input stream.
+
+@subsection{Unicode placeholders}
+
+Unicode placeholders require graphics support and the terminal's
+@tt{U=1} feature.
+
+@racketblock[
+;; Transmit, create a virtual placement, and draw a 2x3 placeholder block.
+(put-kitty-unicode-placeholder-at
+ 5 10 img 2 3
+ #:placement-id 7
+ #:background #f)
+
+;; Only create the virtual placement.
+(kitty-place-unicode-image img 2 3 #:placement-id 7)
+]
+
+Placeholder cells use @tt{U+10EEEE}. Row/column and the high image-id byte are
+encoded with combining diacritics; the image id is written as the foreground
+color and the placement id as the underline color. In truecolor mode the low 24
+bits of the image id use RGB and the high byte uses a third diacritic; in
+256/16-color mode ids are limited to 8 bits. @racket[rows] and
+@racket[columns] are limited to 297 by the diacritic table.
+
+@subsection{Low-level formatters}
+
+Byte-level helpers are available for applications that build their own APC
+commands:
+
+@racketblock[
+format-kitty-graphics-command
+format-kitty-graphics-query
+format-kitty-graphics-delete
+format-kitty-graphics-delete-all
+format-kitty-image
+format-kitty-transmit
+format-kitty-place
+format-kitty-virtual-placement
+format-kitty-delete-placement
+format-kitty-feature-query
+kitty-unicode-feature-reply?
+format-kitty-unicode-placeholder
+kitty-placeholder-char
+kitty-placeholder-diacritic
+]
+
+@subsection{Demos and limitations}
+
+@racketblock[
+racket demo/kitty-input.rkt
+racket demo/kitty-graphics.rkt
+]
+
+@tt{demo/kitty-input.rkt} shows raw/event/callback layers, kitty event types,
+all modifiers and a scrollable log. @tt{demo/kitty-graphics.rkt} shows a normal
+placement and a Unicode-placeholder rendering.
+
+Known limitations: no image file loader; no animation frames or relative
+placements; 256/16-color Unicode placeholders have a small id space;
+tmux/screen does not automatically enable the kitty keyboard protocol;
+@tt{tui/char} does not emulate the kitty byte stream.
 
 @section{Implementation notes}
 

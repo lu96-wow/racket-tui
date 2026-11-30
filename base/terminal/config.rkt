@@ -9,7 +9,9 @@
 (define ESCDELAY 0.05)    ; 50ms
 
 ;; CSI 序列最大字节数 (防御性上限, 超过则截断)
-(define CSI-MAX-BYTES 32)
+;; 传统 ANSI 序列很短；kitty 键盘协议带 alternate/text 子参数时会明显变长，
+;; 因此保留一个足够宽松的上限。
+(define CSI-MAX-BYTES 1024)
 
 ;; 粘贴内容最大字节数 (防御性上限, 超过则截断)
 (define PASTE-MAX-BYTES 1048576)  ; 1MB

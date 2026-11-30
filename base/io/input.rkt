@@ -196,10 +196,16 @@
 
 ;; ════════════════════════════════════════════════════════════════
 ;; 键解析协议 — 可插拔分发点
-;; 默认 'ansi（传统字节流解析）。其他协议（如 kitty 键盘）在此加分支，
-;; read-event 调用方无需改动。
+;;
+;; current-key-protocol 只表示“当前会话启用了哪种协议”，默认 'ansi。
+;; 真正的 CSI 扩展点是 current-csi-event-parser：
+;;   #f 或 (-> bytes (or/c event? #f))
+;; 它拿到已经成帧的整段 CSI 字节，返回规范事件或 #f（表示不认领，
+;; 继续走 base 的 legacy ANSI 解析）。kitty 等扩展协议只实现这个
+;; 纯函数，不需要复制读取循环、鼠标/粘贴/resize 逻辑。
 ;; ════════════════════════════════════════════════════════════════
 (define current-key-protocol (make-parameter 'ansi))
+(define current-csi-event-parser (make-parameter #f))
 
 ;; 首字节分类（纯函数，供 read-event-ansi 与回归测试共用）
 ;; 顺序要求：单字节特殊键（TAB/LF/CR/ESC/BACKSPACE）必须在 ctrl 之前排除。
@@ -239,10 +245,18 @@
                           (>= (length ps) 3))
                      (values EVENT-MOUSE (parse-mouse-event ps final) #f)]
                     [else
-                     (define mods (extract-modifiers ps))
-                     (if (or (car mods) (cadr mods) (caddr mods))
-                         (values EVENT-MOD seq mods)
-                         (values (csi-params-final->type ps final) seq #f))]))]
+                     ;; 扩展协议（kitty）优先；不认识则回退到 legacy ANSI。
+                     ;; paste/mouse 已在上面处理，扩展 parser 不会误吞它们。
+                     (let ([parsed
+                            (and (current-csi-event-parser)
+                                 ((current-csi-event-parser) seq))])
+                       (if parsed
+                           (values EVENT-READY parsed #f)
+                           (let ([mods (extract-modifiers ps)])
+                             (if (or (car mods) (cadr mods) (caddr mods))
+                                 (values EVENT-MOD seq mods)
+                                 (values (csi-params-final->type ps final)
+                                         seq #f)))))]))]
                [(<= ASCII-PRINTABLE-START b2 ASCII-PRINTABLE-END)
                 (values EVENT-ALT (bytes first b2) #f)]
                [(utf8-multi-start? b2)
@@ -267,7 +281,7 @@
 ;; 协议分发
 (define (read-event-impl first)
   (case (current-key-protocol)
-    [(ansi) (read-event-ansi first)]
+    [(ansi kitty) (read-event-ansi first)]
     [else (error 'read-event
                  "unknown key protocol: ~a" (current-key-protocol))]))
 
@@ -527,7 +541,7 @@
 
 (provide read-event/raw read-event-noblock/raw
          on-source call-with-source-registry
-         current-key-protocol
+         current-key-protocol current-csi-event-parser
          classify-byte
          event-null? event-key? event-utf8? event-seq? event-ctrl? event-alt?
          event-mod-seq? event-resize? event-up? event-down? event-left? event-right?

@@ -17,6 +17,10 @@
 (define EVENT-MOUSE  'mouse)
 (define EVENT-PASTE  'paste)
 
+;; 已经由协议解析器规范化好的事件（data 本身就是 event?）。
+;; 用于给扩展协议（如 kitty 键盘）一个不污染 base 事件模型的出口。
+(define EVENT-READY  'ready)
+
 (define KEY-UP       'up)
 (define KEY-DOWN     'down)
 (define KEY-LEFT     'left)

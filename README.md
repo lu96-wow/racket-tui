@@ -154,6 +154,158 @@ Highlights:
 
 Full documentation: [`base-char/README.md`](base-char/README.md).
 
+## Kitty Backend (explicit kitty keyboard / graphics)
+
+`tui/kitty` is the explicit kitty startup path. It reuses the whole `base`
+terminal/output stack and adds the kitty keyboard protocol plus optional
+kitty graphics; it is not a fork of `base`.
+
+```racket
+(require tui)        ; ANSI/default entry
+(require tui/kitty)  ; explicit kitty entry (also re-exports the base API)
+```
+
+### Startup
+
+```racket
+(require tui/kitty)
+
+(with-kitty
+ (λ ()
+   (screen-clear)
+   (define ev (read-event))
+   ...))
+```
+
+- `#:flags` defaults to `1` (disambiguate). Use `#:flags 3` for
+  press/repeat/release.
+- `#:strict? #f` (default) falls back to ANSI when the terminal does not answer
+  the kitty keyboard query; `#:strict? #t` raises instead.
+- `#:probe-graphics? #f` (default) keeps all graphics/APC queries off.
+- Mirrored lifecycle helpers: `with-kitty-nobuffer`,
+  `with-kitty-nobuffer-echo`, `tui-init-kitty`,
+  `tui-init-kitty-no-buffer`, `tui-init-kitty-no-buffer-echo`,
+  `tui-exit-kitty`.
+
+### One event type
+
+ANSI and kitty both arrive as `key-event`; no second branch is required:
+
+```racket
+(define ev (read-event))
+(match ev
+  [(key-event key mods)
+   (list key mods
+         (key-event-type ev)      ; 'press / 'repeat / 'release
+         (key-event-text ev)      ; #f for plain ANSI
+         (key-event-shifted-key ev)
+         (key-event-base-key ev))])
+```
+
+Generic accessors work for both backends:
+
+```racket
+key-event-type key-event-text
+key-event-shifted-key key-event-base-key
+key-event-press? key-event-repeat? key-event-release?
+mods-super? mods-hyper? mods-meta? mods-caps-lock? mods-num-lock?
+```
+
+Plain ANSI events return `'press` / `#f` for the kitty-specific accessors.
+
+### build-input
+
+`tui/kitty` exports the kitty-aware `build-input`:
+
+```racket
+(build-input
+ #:key         (λ (key mods) ...)
+ #:text        (λ (s) ...)
+ #:key-release (λ (key mods) ...)
+ #:key-repeat  (λ (key mods) ...)
+ #:any         (λ (ev) ...))
+```
+
+Release events are not delivered to `#:key` by default. Repeat events use
+`#:key-repeat` when provided. Super/Hyper/Meta are not treated as text;
+CapsLock/NumLock do not block text input.
+
+### Graphics
+
+```racket
+(with-kitty #:probe-graphics? #t
+ (λ ()
+   (define img (kitty-image 1 2 1 'rgb #"\0\0\0\0\0\0"))
+   (put-kitty-image img)))
+```
+
+- `put-kitty-image` / `put-kitty-image-at` are gated: they return `#f` when
+  graphics were not detected; use `#:force? #t` to send anyway.
+- Images are cached by id: the first placement transmits (`a=t`), later
+  placements reuse it (`a=p`). Same id with changed data retransmits and
+  invalidates that id's placements.
+- `kitty-place-image` accepts an explicit placement id; reusing it moves/replaces
+  the placement. `kitty-placement-delete`, `kitty-image-delete` and
+  `kitty-image-delete-all` update the cache.
+- `a=t` / `a=p` use `q=2`, so the terminal does not emit acknowledgements into
+  the input stream.
+
+```racket
+;; explicit placement / scaled placement
+(kitty-place-image img #:placement-id 7)
+(put-kitty-image-at 5 10 img #:columns 24 #:rows 8)
+
+;; cache queries
+(kitty-cache-image 1)
+(kitty-cache-placement 1 7)
+(kitty-cache-placements)
+(kitty-cache-empty?)
+```
+
+### Unicode placeholder
+
+```racket
+;; transmit + virtual placement + 2x3 placeholder block
+(put-kitty-unicode-placeholder-at
+ 5 10 img 2 3
+ #:placement-id 7
+ #:background #f)
+
+;; only the invisible virtual placement
+(kitty-place-unicode-image img 2 3 #:placement-id 7)
+```
+
+Placeholder cells use `U+10EEEE`. Row/column and the high image-id byte are
+encoded with combining diacritics; the image id becomes the foreground color and
+the placement id becomes the underline color. Truecolor uses a 24-bit id plus a
+high-byte diacritic; 256/16-color mode is limited to 8-bit ids. The diacritic
+table limits `rows`/`columns` to 297.
+
+Probing (`#:probe-graphics? #t`) sends both the basic graphics query and the
+Unicode-placeholder feature query `a=q,i=31,e=T,U=1`. Results are available as
+`current-kitty-graphics?` and `current-kitty-unicode-placeholders?`.
+
+### Demos
+
+```bash
+racket demo/kitty-input.rkt     # raw/event/callback, all mods, scrollable log
+racket demo/kitty-graphics.rkt  # normal placement + Unicode placeholder
+```
+
+`demo/kitty-input.rkt` uses `↑/↓`, `PgUp/PgDn`, `Home/End` and the mouse wheel
+to scroll the log; `Ctrl/Alt + navigation` keys are logged as normal events.
+
+### Notes
+
+- `read-event/raw` is low-level and may return `EVENT-READY` for kitty keys;
+  application code should use `read-event` / `build-input`.
+- No image-file loader yet: provide RGB/RGBA/PNG bytes directly.
+- No animation frames or relative placements.
+- tmux/screen does not automatically enable the kitty keyboard protocol.
+- `tui/char` does not emulate the kitty byte stream.
+
+Full documentation: [`base-kitty/README.md`](base-kitty/README.md).
+
 ## Output System
 
 ### Immediate Output Functions (put- prefix)
@@ -291,6 +443,13 @@ Return byte strings without outputting, used for batch collection:
 
 滚动区域是 VT100/ECMA-48 基线能力，不做能力探测；目标终端（xterm、VTE、
 kitty、foot、WezTerm、tmux、Linux console 等）都支持。
+
+> **注意：这里是“整行、全宽”滚动。**
+> `DECSTBM` 只设置上下边界，`SU/SD/IL/DL` 都以整行为单位作用于整个终端宽度。
+> 任意矩形（只滚某几列）不是 VT100 基线能力：`demo/scroll.rkt` 的矩形框是
+> **应用层 viewport**，通过逐格重绘实现，不是终端原生矩形滚动。
+> 终端原生左右边界需要 `DECSLRM`（`CSI ?69h` + `CSI Pl;Pr s`），当前未实现，
+> 且支持度不如垂直滚动。
 
 ```racket
 ;; 只滚 row 2..20。DECSTBM 会把光标归位到 (1,1)，tracked cursor 同步更新。
@@ -481,6 +640,23 @@ key: 快捷回调（仅限无修饰命名键）> `#:text`（可打印且无 Ctrl
     [(event-resize? type)
      (printf "~a×~a" (get-resize-rows data) (get-resize-cols data))]))
 ```
+
+### CSI extension hook
+
+`base` exposes a generic hook for protocol extensions:
+
+```racket
+(current-csi-event-parser)   ; #f or (-> bytes (or/c event? #f))
+```
+
+It receives an already-framed CSI byte string after paste/mouse handling and
+before legacy ANSI parsing. Returning an event claims the sequence; returning
+`#f` falls back to the normal ANSI parser. Claimed events are surfaced as
+`(values EVENT-READY event #f)` from `read-event/raw`, and `normalize-event`
+passes them through unchanged.
+
+`tui/kitty` uses this hook for the kitty keyboard protocol; custom protocols can
+use the same mechanism without copying the read loop.
 
 ### Loop macros
 

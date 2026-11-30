@@ -134,7 +134,9 @@ Racket 允许显式 `require` 覆盖 `#lang` 的初始导入，所以：
 
 ## 滚动
 
-char 后端与 base 同名，输出到内存网格（不是终端字节）：
+char 后端与 base 同名，输出到内存网格（不是终端字节）。
+注意：这些是 **整行、全宽** 滚动；矩形框 viewport 是应用层逐格重绘
+（见 `demo/scroll.rkt`），不是终端原生矩形滚动。
 
 ```racket
 (scroll-region 2 5)      ; DECSTBM，1-based 闭区间；光标归位

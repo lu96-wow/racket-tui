@@ -253,6 +253,7 @@
   (define (k key) (key-event key m))
   (case type
     [(null) (null-event)]
+    [(ready) data]
     [(resize) (resize-event (car data) (cdr data))]
     [(paste) (paste-event data (bytes->string/utf-8 data (integer->char 65533)))]
     [(mouse) (normalize-mouse data m)]
