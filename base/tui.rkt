@@ -12,7 +12,7 @@
 ;;   0 terminal? → 1 raw → 2 newline → 3 probe → 4 features
 ;;   → 5 保存/设置 current-features 与 current-key-protocol → 6 颜色 registry
 ;;   → 7 resize → 8 plan(alt → mouse → paste，均按能力)
-;; 退出：plan 逆序禁用 → scroll-region-reset → cursor-show/style-reset
+;; 退出：plan 逆序禁用 → scroll-region-reset（保存/恢复光标）→ cursor-show/style-reset
 ;;   → exit-raw → resize-stop → reset-newline → 恢复 features / current-key-protocol
 ;;
 ;; current-key-protocol（输入解码协议）由本会话保存/恢复。
@@ -28,7 +28,8 @@
          "io/output.rkt"
          "io/output-color.rkt"
          "io/color-policy.rkt"
-         "ansi/ansi-var.rkt")
+         "ansi/ansi-var.rkt"
+         "ansi/ansi-format.rkt")
 
 ;; 进入 raw 模式后 OPOST/ONLCR 被关闭，换行需手动 \r\n
 (define (init-newline-var)
@@ -110,6 +111,13 @@
 (define (tui-init-no-buffer-echo)
   (init-lifecycle! enter-raw-mode-keep-echo! #:alt? #f))
 
+;; DECSTBM reset 会把光标归位到 (1,1)。退出时只是清理滚动区域，
+;; 不应该改变用户原来的光标位置，所以用 DECSC/DECRC 把光标包起来。
+(define (reset-scroll-region-preserving-cursor!)
+  (put-format-bytes format-cursor-save
+                    format-scroll-region-reset
+                    format-cursor-restore))
+
 ;; 退出严格逆序；幂等；部分失败不中断
 (define (tui-exit)
   (plan-disable! feature-plan
@@ -117,7 +125,8 @@
                               (eprintf "tui-exit: disable ~a failed: ~a\n"
                                        (faction-label a) (exn-message e))))
   ;; 滚动区域是会话级状态：即使应用忘了 reset，也不能留给 shell。
-  (cleanup-step "scroll-region-reset" scroll-region-reset)
+  ;; 但 DECSTBM reset 会移动光标，因此要恢复原来的光标位置。
+  (cleanup-step "scroll-region-reset" reset-scroll-region-preserving-cursor!)
   (cleanup-step "cursor-show" cursor-show)
   (cleanup-step "style-reset" style-reset)
   (cleanup-step "exit-raw-mode!" exit-raw-mode!)
