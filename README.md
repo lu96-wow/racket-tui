@@ -9,6 +9,11 @@ A terminal UI library for Racket — mouse, true color, bracketed paste, window 
 
 ![Demo](a.gif)
 
+## Tutorial
+
+- English (Scribble, for the Racket documentation site): [`cursor/index.scrbl`](cursor/index.scrbl)
+- 中文（GitHub 版）: [`cursor/README.md`](cursor/README.md)
+
 ## Install
 
 ```bash
