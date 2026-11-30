@@ -11,6 +11,8 @@
 (require racket/string)
 
 (provide (struct-out kitty-image)
+         (struct-out kitty-payload)
+         make-kitty-payload
          format-kitty-graphics-command
          format-kitty-graphics-query
          format-kitty-graphics-delete
@@ -27,11 +29,34 @@
          kitty-placeholder-diacritic)
 
 ;; id     : exact-positive-integer?
-;; width  : exact-positive-integer?（RGBA/RGB 必需；PNG 可为 #f）
+;; width  : exact-positive-integer?（非 PNG 必需；PNG 可为 #f）
 ;; height : exact-positive-integer?
-;; format : 'rgb | 'rgba | 'png
-;; data   : bytes?
+;; format : 'rgb | 'rgba | 'png | 'indexed | 'indexed-alpha
+;;          → kitty 的 f=24 / f=32 / f=100 / f=8 / f=16
+;; data   : bytes?（直接传输，t=d）或 kitty-payload?
+;;
+;; 本模块不解析、不缩放、不做色彩空间转换：data 原样进入 payload，
+;; 只按协议要求做 base64 和 4096 字节分块。
 (struct kitty-image (id width height format data) #:transparent)
+
+;; ── 载荷描述（t / o / S / O 键）─────────────────────────
+;; medium 决定数据从哪里来，我们不打开文件、不读共享内存：
+;;   'direct     t=d  payload 就在 APC 里（由本模块 base64 + 分块）
+;;   'file       t=f  普通文件，data 是路径
+;;   'temp-file  t=t  临时文件，data 是路径（终端读完删除）
+;;   'shm        t=s  POSIX 共享内存对象，data 是对象名
+;; compression : #f | 'zlib          → o=z（调用方自己压缩）
+;; offset      : #f | exact-nonnegative-integer?  → O（文件/共享内存）
+;; size        : #f | exact-positive-integer?    → S
+(struct kitty-payload (data medium compression offset size)
+  #:transparent)
+
+(define (make-kitty-payload data
+                            #:medium [medium 'direct]
+                            #:compression [compression #f]
+                            #:offset [offset #f]
+                            #:size [size #f])
+  (kitty-payload data medium compression offset size))
 
 ;; U+10EEEE 是 kitty 的 Unicode placeholder 字符。
 ;; 行/列/高位字节用一组 combining marks 表示；顺序来自 kitty 的
@@ -161,8 +186,75 @@
     [(rgb) 24]
     [(rgba) 32]
     [(png) 100]
-    [else (error 'format-kitty-image
-                 "format must be 'rgb, 'rgba or 'png, got ~a" fmt)]))
+    [(indexed) 8]
+    [(indexed-alpha) 16]
+    [else (error 'kitty-image
+                 "format must be 'rgb, 'rgba, 'png, 'indexed or 'indexed-alpha, got ~a"
+                 fmt)]))
+
+;; 每像素字节数；非 PNG 格式必须精确匹配 s*v*bpp。
+(define (bytes-per-pixel fmt)
+  (case fmt
+    [(rgb) 3]
+    [(rgba) 4]
+    [(indexed) 1]
+    [(indexed-alpha) 2]
+    [else #f]))
+
+;; 校验 kitty-payload，返回 (values data medium compression offset size)。
+(define (check-payload! who fmt data)
+  (define p (cond
+              [(bytes? data) (make-kitty-payload data)]
+              [(kitty-payload? data) data]
+              [else (error who "data must be bytes or a kitty-payload, got ~a" data)]))
+  (define d (kitty-payload-data p))
+  (define medium (kitty-payload-medium p))
+  (define compression (kitty-payload-compression p))
+  (define offset (kitty-payload-offset p))
+  (define size (kitty-payload-size p))
+  (unless (memq medium '(direct file temp-file shm))
+    (error who "medium must be 'direct, 'file, 'temp-file or 'shm, got ~a" medium))
+  (case medium
+    [(direct)
+     (unless (bytes? d)
+       (error who "payload data must be bytes for the 'direct medium, got ~a" d))]
+    [(file temp-file)
+     (unless (path-string? d)
+       (error who "payload data must be a path for the ~a medium, got ~a" medium d))]
+    [(shm)
+     (unless (string? d)
+       (error who "payload data must be a shared-memory name string for the 'shm medium, got ~a" d))])
+  (unless (memq compression '(#f zlib))
+    (error who "compression must be #f or 'zlib, got ~a" compression))
+  (when (and offset (not (exact-nonnegative-integer? offset)))
+    (error who "offset must be #f or a nonnegative integer, got ~a" offset))
+  (when (and size (not (exact-positive-integer? size)))
+    (error who "size must be #f or a positive integer, got ~a" size))
+  (when (and offset (eq? medium 'direct))
+    (error who "offset (O) is only valid for 'file, 'temp-file or 'shm payloads"))
+  ;; kitty: PNG + 压缩且直接传输时，必须提供未压缩 PNG 数据的大小。
+  (when (and (eq? compression 'zlib) (eq? fmt 'png) (eq? medium 'direct) (not size))
+    (error who "compressed PNG data sent directly requires size (S)"))
+  (values d medium compression offset size))
+
+;; 路径/共享内存名在协议里同样要 base64，先转成原始字节。
+(define (payload-bytes medium data)
+  (case medium
+    [(direct) data]
+    [(file temp-file) (path->bytes (if (path? data) data (string->path data)))]
+    [(shm) (string->bytes/utf-8 data)]))
+
+;; t / o / S / O 控制键；direct + 无压缩时为空。
+(define (payload-controls medium compression offset size)
+  (append
+   (case medium
+     [(direct) '()]
+     [(file) (list "t=f")]
+     [(temp-file) (list "t=t")]
+     [(shm) (list "t=s")])
+   (if (eq? compression 'zlib) (list "o=z") '())
+   (if size (list (format "S=~a" size)) '())
+   (if offset (list (format "O=~a" offset)) '())))
 
 (define (check-image! who img)
   (unless (kitty-image? img)
@@ -175,16 +267,18 @@
   (unless (and (exact-integer? id) (<= 1 id #xFFFFFFFF))
     (error who "id must be in 1..4294967295, got ~a" id))
   (format->kitty-format fmt)
-  (unless (bytes? data)
-    (error who "data must be bytes, got ~a" data))
+  (define-values (d medium compression offset size) (check-payload! who fmt data))
+  (define payload (payload-bytes medium d))
   (unless (eq? fmt 'png)
     (unless (and (exact-positive-integer? w) (exact-positive-integer? h))
-      (error who "width/height must be positive for rgb/rgba"))
-    (let ([expected (* w h (if (eq? fmt 'rgb) 3 4))])
-      (unless (= (bytes-length data) expected)
+      (error who "width/height must be positive for ~a" fmt))
+    ;; 只有直接传输时我们才看得到字节数；文件/共享内存大小由终端负责。
+    (when (eq? medium 'direct)
+      (define expected (* w h (bytes-per-pixel fmt)))
+      (unless (= (bytes-length payload) expected)
         (error who "expected ~a bytes for ~ax~a ~a, got ~a"
-               expected w h fmt (bytes-length data)))))
-  (values id w h fmt data))
+               expected w h fmt (bytes-length payload)))))
+  (values id w h fmt payload medium compression offset size))
 
 (define (image-size-controls w h fmt)
   (if (eq? fmt 'png)
@@ -197,30 +291,34 @@
 (define (format-kitty-image img
                             #:cursor-move? [cursor-move? #f]
                             #:quiet? [quiet? #t])
-  (define-values (id w h fmt data) (check-image! 'format-kitty-image img))
+  (define-values (id w h fmt payload medium compression offset size)
+    (check-image! 'format-kitty-image img))
   (define ctl
     (string-join
      (append
       (list "a=T" (format "f=~a" (format->kitty-format fmt)))
       (image-size-controls w h fmt)
       (list (format "i=~a" id))
+      (payload-controls medium compression offset size)
       (if cursor-move? '() (list "C=1"))
       (quiet-control quiet?))
      ","))
-  (format-kitty-graphics-command ctl data))
+  (format-kitty-graphics-command ctl payload))
 
 ;; 只传输，不显示。配合 a=p 使用。
 (define (format-kitty-transmit img #:quiet? [quiet? #t])
-  (define-values (id w h fmt data) (check-image! 'format-kitty-transmit img))
+  (define-values (id w h fmt payload medium compression offset size)
+    (check-image! 'format-kitty-transmit img))
   (define ctl
     (string-join
      (append
       (list "a=t" (format "f=~a" (format->kitty-format fmt)))
       (image-size-controls w h fmt)
       (list (format "i=~a" id))
+      (payload-controls medium compression offset size)
       (quiet-control quiet?))
      ","))
-  (format-kitty-graphics-command ctl data))
+  (format-kitty-graphics-command ctl payload))
 
 (define (check-placement-id who id)
   (unless (and (exact-integer? id) (<= 1 id #xFFFFFF))

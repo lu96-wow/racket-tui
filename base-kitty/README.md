@@ -257,11 +257,79 @@ CSI 1 ; modifiers:event-type [ABCDEFHPQS]
 | 字段 | 说明 |
 |------|------|
 | `id` | `1..4294967295` |
-| `width` / `height` | RGB/RGBA 必需；PNG 可为 `#f` |
-| `format` | `'rgb` / `'rgba` / `'png` |
-| `data` | 原始像素或 PNG 字节 |
+| `width` / `height` | 除 PNG 外必需；PNG 可为 `#f`（尺寸从 PNG 里读） |
+| `format` | `'rgb` / `'rgba` / `'png` / `'indexed` / `'indexed-alpha` |
+| `data` | 直接传输时是 `bytes?`；否则是 `kitty-payload?` |
 
-RGB/RGBA 会校验数据长度：`w*h*3` 或 `w*h*4`。
+kitty 原生只接受这 5 种像素格式，字节布局就是协议规定的布局：
+
+| format | f | 布局 | 尺寸键 |
+|--------|--:|------|--------|
+| `'rgb` | 24 | 3 B/px，R,G,B，行优先 | `s,v` 必需 |
+| `'rgba` | 32 | 4 B/px，R,G,B,A，行优先，**直通 alpha**（非预乘） | `s,v` 必需 |
+| `'indexed` | 8 | 1 B/px，调色板索引（kitty ≥ 0.50.0） | `s,v` 必需 |
+| `'indexed-alpha` | 16 | 1 B 索引 + 1 B alpha（kitty ≥ 0.50.0） | `s,v` 必需 |
+| `'png` | 100 | 完整 PNG 文件 | 可省略 |
+
+非 PNG 格式会校验长度：`w*h*3` / `w*h*4` / `w*h*1` / `w*h*2`（仅直接传输时能校验）。
+
+本模块不解析、不缩放、不做色彩空间转换：payload 原样进入 APC，只按协议要求做
+base64 和 4096 字节分块。
+
+### 载荷：t / o / S / O
+
+```racket
+(struct kitty-payload (data medium compression offset size))
+(make-kitty-payload data #:medium ... #:compression ... #:offset ... #:size ...)
+```
+
+| medium | t | `data` 类型 | 说明 |
+|--------|--:|-------------|------|
+| `'direct` | `d` | `bytes?` | 数据就在 APC 里，由本模块 base64 + 分块（默认） |
+| `'file` | `f` | 路径 | 终端自己读普通文件，本模块不打开文件 |
+| `'temp-file` | `t` | 路径 | 终端读完删除；路径应含 `tty-graphics-protocol` |
+| `'shm` | `s` | 共享内存名 | POSIX 共享内存对象名 |
+
+- `#:compression 'zlib` → `o=z`，数据由调用方压缩（RFC 1950，不是裸 deflate）；
+- `#:size n` → `S=n`，`#:offset n` → `O=n`（文件/共享内存切片）；
+- `O` 只能用于 `'file` / `'temp-file` / `'shm`；
+- PNG + 压缩 + 直接传输时必须给 `#:size`（kitty 要求）；
+- 路径/共享内存名同样要 base64（协议要求），除此之外不做任何改写。
+
+### 自带解码器
+
+`tui/kitty` 不依赖任何图片库，也不做解码。kitty 只认上表 5 种 payload，把外部库
+的输出按上表交过来即可；需要转换的部分（通道顺序、预乘 alpha、行 padding、
+浮点/16 位）由调用方负责：
+
+| 库 | 产出 | 怎么接 |
+|----|------|--------|
+| `racket/draw` | `read-bitmap` 解 PNG/JPEG/GIF/BMP/XBM/XPM；`get-argb-pixels` 默认直通 alpha 的 ARGB；`save-file` 写 PNG | PNG 路径给 `'png`；A 转到末尾后给 `'rgba` |
+| `pict` | `pict->argb-pixels` → A,R,G,B | 同上 |
+| `images/flomap` | `bitmap->flomap` → ARGB 浮点，颜色已乘 alpha | 自己反预乘 + 量化，或改传 PNG |
+| `2htdp/image` | `bitmap/file` 读文件；`image->color-list` 逐像素 color | 传 PNG 路径 |
+| `tiff`（catalog） | libtiff FFI，直接解成 RGBA | 直接给 `'rgba` |
+| `riff`（catalog） | libFLIF FFI | 解码后给 `'rgba` |
+| `opencv`（catalog） | OpenCV FFI | RGB/RGBA 直接给 |
+| `png-image`（catalog） | PNG chunk 查看/编辑（不是像素解码器） | PNG 字节给 `'png` |
+
+```racket
+;; 1. 终端自己读文件（t=f），我们不碰文件内容
+(put-kitty-image
+ (kitty-image 1 #f #f 'png
+              (make-kitty-payload "/tmp/frame.png" #:medium 'file)))
+
+;; 2. 调用方已有 RGBA 字节
+(put-kitty-image (kitty-image 2 640 480 'rgba rgba-bytes))
+
+;; 3. 调用方自己压缩，只有 o=z 由本模块加
+(put-kitty-image
+ (kitty-image 3 640 480 'rgba
+              (make-kitty-payload zlib-bytes #:compression 'zlib)))
+```
+
+注意：主分发包里 `file/gzip` 的 `deflate` 输出是裸 RFC 1951，没有 zlib 头和
+Adler-32，不能直接用于 `o=z`；本库不会补/拆这层封装。
 
 ### 图片缓存与 placement
 
@@ -383,7 +451,8 @@ racket demo/kitty-graphics.rkt
 
 ## 已知限制
 
-- 没有图片文件加载器；需要调用方提供 RGB/RGBA/PNG 数据；
+- 没有内置图片解码器；调用方传 RGB/RGBA/PNG 字节，或用 `#:medium 'file`
+  让终端自己读文件（见《自带解码器》）；
 - 未实现 animation frames、relative placement、Unicode placeholder 的
   underline color 冲突处理；
 - 256/16 色模式下 Unicode placeholder 的 id 空间较小；

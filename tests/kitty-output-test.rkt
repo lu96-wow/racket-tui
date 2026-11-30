@@ -66,6 +66,79 @@
                  #"\e_Ga=T,f=24,s=2,v=1,i=1,C=1,q=2,m=0;"))
     (check-true (ends? (car chunks) #";AAAAAAAA\e\\")))
 
+  (test-case "kitty 原生载荷：indexed / 压缩 / 介质 / S O"
+    ;; 新增的 f=8 / f=16：每像素 1 / 2 字节，必须 s*v*bpp
+    (check-true (starts? (car (format-kitty-transmit
+                               (kitty-image 1 3 2 'indexed (make-bytes 6 0))))
+                         #"\e_Ga=t,f=8,s=3,v=2,i=1,q=2,m=0;"))
+    (check-true (starts? (car (format-kitty-transmit
+                               (kitty-image 1 3 2 'indexed-alpha (make-bytes 12 0))))
+                         #"\e_Ga=t,f=16,s=3,v=2,i=1,q=2,m=0;"))
+    (check-exn exn:fail?
+               (λ () (format-kitty-transmit
+                      (kitty-image 1 3 2 'indexed (make-bytes 5 0)))))
+
+    ;; 文件介质：payload 是路径的 base64，没有 s/v
+    (define png-file (kitty-image 2 #f #f 'png
+                                 (make-kitty-payload "/tmp/a.png" #:medium 'file)))
+    (define chunks (format-kitty-transmit png-file))
+    (check-equal? (length chunks) 1)
+    (check-true (contains? (car chunks) "f=100"))
+    (check-true (contains? (car chunks) "t=f"))
+    (check-false (contains? (car chunks) "s="))
+    (check-true (ends? (car chunks) #";L3RtcC9hLnBuZw==\e\\"))
+
+    ;; 临时文件 / 共享内存 + S / O
+    (check-true (contains?
+                 (car (format-kitty-transmit
+                       (kitty-image 3 1 1 'rgb
+                                    (make-kitty-payload "/tmp/tty-graphics-protocol-x"
+                                                        #:medium 'temp-file))))
+                 "t=t"))
+    (check-true (contains?
+                 (car (format-kitty-transmit
+                       (kitty-image 4 1 1 'rgba
+                                    (make-kitty-payload "/my-shm" #:medium 'shm
+                                                        #:size 4 #:offset 1))))
+                 "t=s,S=4,O=1"))
+
+    ;; 压缩（调用方自己压，本模块只加 o=z）
+    (check-true (contains?
+                 (car (format-kitty-transmit
+                       (kitty-image 5 1 1 'rgb
+                                    (make-kitty-payload (make-bytes 3 0)
+                                                        #:compression 'zlib))))
+                 "o=z"))
+    ;; PNG + 压缩 + 直接传输必须给 S
+    (check-exn exn:fail?
+               (λ () (format-kitty-transmit
+                      (kitty-image 6 #f #f 'png
+                                   (make-kitty-payload (make-bytes 3 0)
+                                                       #:compression 'zlib)))))
+    (check-true (contains?
+                 (car (format-kitty-transmit
+                       (kitty-image 6 #f #f 'png
+                                    (make-kitty-payload (make-bytes 3 0)
+                                                        #:compression 'zlib
+                                                        #:size 3))))
+                 "o=z,S=3"))
+
+    ;; 不合法组合
+    (check-exn exn:fail? (λ () (format-kitty-transmit
+                               (kitty-image 7 #f #f 'png
+                                            (make-kitty-payload (make-bytes 1 0)
+                                                                #:medium 'file)))))
+    (check-exn exn:fail? (λ () (format-kitty-transmit
+                               (kitty-image 7 1 1 'rgb
+                                            (make-kitty-payload (make-bytes 3 0)
+                                                                #:offset 1)))))
+    (check-exn exn:fail? (λ () (format-kitty-transmit
+                               (kitty-image 7 1 1 'rgb
+                                            (make-kitty-payload (make-bytes 3 0)
+                                                                #:compression 'gzip)))))
+    (check-exn exn:fail? (λ () (format-kitty-transmit
+                               (kitty-image 7 1 1 'unknown (make-bytes 3 0))))))
+
   (test-case "transmit / place / virtual placement"
     (define img (kitty-image 7 2 1 'rgb (make-bytes 6 0)))
     (check-true (starts? (car (format-kitty-transmit img))

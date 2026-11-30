@@ -239,6 +239,28 @@ CapsLock/NumLock do not block text input.
    (put-kitty-image img)))
 ```
 
+`kitty-image` mirrors kitty's control keys directly: `'rgb` (`f=24`, 3 B/px),
+`'rgba` (`f=32`, 4 B/px, straight alpha), `'png` (`f=100`), and `'indexed` /
+`'indexed-alpha` (`f=8` / `f=16`, palette indices). `data` is either the payload
+bytes or a `kitty-payload` created with `make-kitty-payload`, which selects the
+medium (`'direct`, `'file`, `'temp-file`, `'shm`) and the optional `o=z`
+compression / `S` size / `O` offset. No decoding, scaling or color conversion
+happens here: bytes are forwarded verbatim apart from the base64 + chunking that
+the protocol requires.
+
+```racket
+;; the terminal reads the file itself (t=f); we never open it
+(put-kitty-image
+ (kitty-image 1 #f #f 'png
+              (make-kitty-payload "/tmp/frame.png" #:medium 'file)))
+```
+
+Bring your own decoder: the byte layouts above are what `racket/draw`,
+`pict`, `2htdp/image`, `images/flomap`, and catalog packages such as `tiff` or
+`opencv` can produce. Channel order, premultiplied alpha, row padding and
+float/HDR data are the caller's responsibility; `file/gzip`'s `deflate` is raw
+RFC 1951, not the RFC 1950 ZLIB that `o=z` expects.
+
 - `put-kitty-image` / `put-kitty-image-at` are gated: they return `#f` when
   graphics were not detected; use `#:force? #t` to send anyway.
 - Images are cached by id: the first placement transmits (`a=t`), later
@@ -299,7 +321,8 @@ to scroll the log; `Ctrl/Alt + navigation` keys are logged as normal events.
 
 - `read-event/raw` is low-level and may return `EVENT-READY` for kitty keys;
   application code should use `read-event` / `build-input`.
-- No image-file loader yet: provide RGB/RGBA/PNG bytes directly.
+- No built-in image decoder: pass RGB/RGBA/PNG bytes, or use `#:medium 'file`
+  and let the terminal read the file. Image libraries are not dependencies.
 - No animation frames or relative placements.
 - tmux/screen does not automatically enable the kitty keyboard protocol.
 - `tui/char` does not emulate the kitty byte stream.
