@@ -494,6 +494,7 @@ RGB    `put-rgb-fg` `put-rgb-bg` `put-rgb-fg-bg` `(put-rgb-fg 255 128 0 "orange"
 - 英文版（用于 Racket 官方网页）：`cursor/index.scrbl`，已加入 `info.rkt` 的
   `scribblings`（`multi-page`，文档名为 `tutorial`）
 - 英文示例：`cursor/examples/en/`
+- API 参考拆分：`index.scrbl`（base）、`char.scrbl`（tui/char）、`kitty.scrbl`（tui/kitty）
 - 中文版源码：`cursor/index.zh.scrbl`
 - 中文示例：`cursor/examples/`
 - 本 README 是中文版，供 GitHub 阅读。
