@@ -582,24 +582,24 @@ Racket libraries that decode into one of these shapes:
 
 @tabular[#:sep @hspace[1]
   (list (list @bold{library} @bold{what it gives you} @bold{hand-off})
-        (list @racketmodname[racket/draw]
-              @elem{@racket[read-bitmap] decodes PNG, JPEG, GIF, BMP, XBM and XPM;
-                    @tt{get-argb-pixels} on a @racket[bitmap%] returns ARGB with
+        (list @tt{racket/draw}
+              @elem{@tt{read-bitmap} decodes PNG, JPEG, GIF, BMP, XBM and XPM;
+                    @tt{get-argb-pixels} on a @tt{bitmap%} returns ARGB with
                     straight alpha by default; @tt{save-file} writes PNG}
               @elem{pass a PNG path as @racket['png]; or move A behind RGB and
                     pass @racket['rgba]})
-        (list @racket[pict]
-              @elem{@racket[pict->argb-pixels] returns four bytes per pixel
+        (list @tt{pict}
+              @elem{@tt{pict->argb-pixels} returns four bytes per pixel
                     (A, R, G, B)}
               @elem{rotate A to the end and pass @racket['rgba]})
-        (list @racketmodname[images/flomap]
-              @elem{@racket[bitmap->flomap] returns ARGB floats with the color
+        (list @tt{images/flomap}
+              @elem{@tt{bitmap->flomap} returns ARGB floats with the color
                     channels multiplied by alpha}
               @elem{unpremultiply and quantize to 8 bits yourself, or pass a PNG
                     file})
-        (list @racketmodname[2htdp/image]
-              @elem{@racket[bitmap/file] loads an image file;
-                    @racket[image->color-list] gives per-pixel color objects}
+        (list @tt{2htdp/image}
+              @elem{@tt{bitmap/file} loads an image file;
+                    @tt{image->color-list} gives per-pixel color objects}
               @elem{pass the PNG file path as @racket['png]})
         (list @elem{@tt{tiff} (catalog package)}
               @elem{FFI to libtiff; decodes any TIFF to RGBA pixels}

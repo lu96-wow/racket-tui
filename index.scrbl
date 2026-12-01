@@ -5,26 +5,7 @@
 @title{tui: Terminal UI for Racket}
 @author["lu96-wow"]
 
-@defmodule[tui #:use-sources ("base/tui.rkt"
-                             "base/terminal/base.rkt"
-                             "base/terminal/resize.rkt"
-                             "base/terminal/platform.rkt"
-                             "base/terminal/cursor-state.rkt"
-                             "base/terminal/config.rkt"
-                             "base/terminal/features.rkt"
-                             "base/terminal/probe.rkt"
-                             "base/terminal/feature-plan.rkt"
-                             "base/terminal/session.rkt"
-                             "base/ansi/ansi-var.rkt"
-                             "base/ansi/ansi-format.rkt"
-                             "base/ansi/input-var.rkt"
-                             "base/io/input.rkt"
-                             "base/io/event.rkt"
-                             "base/io/build-input.rkt"
-                             "base/io/output.rkt"
-                             "base/io/output-color.rkt"
-                             "base/io/color-policy.rkt"
-                             "base/io/output-styles.rkt")]
+@defmodule[tui]
 
 A small terminal UI library for Linux and Android/Termux: raw-mode terminal
 control, mouse and true-color support, bracketed paste, and window-resize
